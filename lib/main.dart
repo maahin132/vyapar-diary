@@ -619,20 +619,461 @@ class HomeScreenState extends State<HomeScreen> {
   }
 }
 
-// HISTORY SCREEN - PLACEHOLDER
+// HISTORY SCREEN
 
-class HistoryScreen extends StatelessWidget {
+class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
 
   @override
+  State<HistoryScreen> createState() => _HistoryScreenState();
+}
+
+class _HistoryScreenState extends State<HistoryScreen> {
+  static const Color green = Color(0xFF176B55);
+
+  bool isLoading = true;
+  String? errorMessage;
+
+  List<Map<String, dynamic>> allTransactions = [];
+
+  String selectedAccountType = 'All';
+  String selectedTransactionType = 'All';
+  DateTime? selectedDate;
+
+  @override
+  void initState() {
+    super.initState();
+    loadHistory();
+  }
+
+  Future<void> loadHistory() async {
+    if (!mounted) return;
+
+    setState(() {
+      isLoading = true;
+      errorMessage = null;
+    });
+
+    try {
+      final accounts = await DatabaseHelper.instance.getAccounts();
+      final List<Map<String, dynamic>> loadedTransactions = [];
+
+      for (final account in accounts) {
+        final accountId = account['id'] as int;
+        final transactions = await DatabaseHelper.instance
+            .getAccountTransactions(accountId);
+
+        for (final transaction in transactions) {
+          loadedTransactions.add({
+            ...transaction,
+            'account_name': account['name'],
+            'account_type': account['type'],
+          });
+        }
+      }
+
+      loadedTransactions.sort((a, b) {
+        final dateA = DateTime.tryParse(a['date']?.toString() ?? '') ??
+            DateTime(2000);
+        final dateB = DateTime.tryParse(b['date']?.toString() ?? '') ??
+            DateTime(2000);
+        return dateB.compareTo(dateA);
+      });
+
+      if (!mounted) return;
+
+      setState(() {
+        allTransactions = loadedTransactions;
+        isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        errorMessage = e.toString();
+        isLoading = false;
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> get filteredTransactions {
+    return allTransactions.where((transaction) {
+      final accountType =
+          transaction['account_type']?.toString().toLowerCase();
+      final transactionType =
+          transaction['type']?.toString().toLowerCase();
+
+      if (selectedAccountType != 'All' &&
+          accountType != selectedAccountType.toLowerCase()) {
+        return false;
+      }
+
+      if (selectedTransactionType != 'All' &&
+          transactionType != selectedTransactionType.toLowerCase()) {
+        return false;
+      }
+
+      if (selectedDate != null) {
+        final date =
+            DateTime.tryParse(transaction['date']?.toString() ?? '');
+
+        if (date == null ||
+            date.year != selectedDate!.year ||
+            date.month != selectedDate!.month ||
+            date.day != selectedDate!.day) {
+          return false;
+        }
+      }
+
+      return true;
+    }).toList();
+  }
+
+  String transactionLabel(String type) {
+    switch (type) {
+      case 'received':
+        return 'Paisa Aaya';
+      case 'paid':
+        return 'Paisa Diya';
+      case 'majdoori':
+        return 'Majdoori Jodi';
+      default:
+        return type;
+    }
+  }
+
+  IconData transactionIcon(String type) {
+    switch (type) {
+      case 'received':
+        return Icons.arrow_downward;
+      case 'paid':
+        return Icons.arrow_upward;
+      case 'majdoori':
+        return Icons.engineering_outlined;
+      default:
+        return Icons.receipt_long;
+    }
+  }
+
+  Color transactionColor(String type) {
+    switch (type) {
+      case 'received':
+        return Colors.green;
+      case 'paid':
+        return Colors.red;
+      case 'majdoori':
+        return Colors.blue;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  String formatDate(String? value) {
+    final date = DateTime.tryParse(value ?? '');
+    if (date == null) return '-';
+
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    return '$day/$month/${date.year}';
+  }
+
+  String formatAmount(dynamic value) {
+    final amount = value is num
+        ? value.toDouble()
+        : double.tryParse(value?.toString() ?? '') ?? 0;
+    return '₹${amount.toStringAsFixed(0)}';
+  }
+
+  Future<void> chooseDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: selectedDate ?? DateTime.now(),
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+    );
+
+    if (picked != null) {
+      setState(() {
+        selectedDate = picked;
+      });
+    }
+  }
+
+  Widget filterChip(
+    String label,
+    String selected,
+    ValueChanged<String> onSelected,
+  ) {
+    final isSelected = selected == label;
+
+    return ChoiceChip(
+      label: Text(label),
+      selected: isSelected,
+      selectedColor: green.withOpacity(0.15),
+      onSelected: (_) => onSelected(label),
+      labelStyle: TextStyle(
+        color: isSelected ? green : Colors.grey.shade700,
+        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+      ),
+    );
+  }
+
+  Widget buildTransactionCard(Map<String, dynamic> transaction) {
+    final type = transaction['type']?.toString() ?? '';
+    final color = transactionColor(type);
+    final accountType =
+        transaction['account_type']?.toString() ?? '';
+    final accountTypeLabel = accountType.isEmpty
+        ? 'Account'
+        : '${accountType[0].toUpperCase()}${accountType.substring(1)}';
+
+    final note = transaction['note']?.toString().trim() ?? '';
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            CircleAvatar(
+              backgroundColor: color.withOpacity(0.12),
+              child: Icon(transactionIcon(type), color: color),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    transaction['account_name']?.toString() ??
+                        'Unknown Account',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${transactionLabel(type)} • $accountTypeLabel',
+                    style: TextStyle(
+                      color: Colors.grey.shade600,
+                      fontSize: 12,
+                    ),
+                  ),
+                  if (note.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      note,
+                      style: TextStyle(
+                        color: Colors.grey.shade600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 4),
+                  Text(
+                    formatDate(transaction['date']?.toString()),
+                    style: TextStyle(
+                      color: Colors.grey.shade500,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              formatAmount(transaction['amount']),
+              style: TextStyle(
+                color: color,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final transactions = filteredTransactions;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Transaction History'),
+        title: const Text(
+          'Transaction History',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        actions: [
+          IconButton(
+            onPressed: loadHistory,
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh History',
+          ),
+        ],
       ),
-      body: const Center(
-        child: Text(
-          'Transaction history will appear here.',
+      body: RefreshIndicator(
+        onRefresh: loadHistory,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text(
+              'All Transactions',
+              style: TextStyle(
+                fontSize: 21,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              '${transactions.length} transactions found',
+              style: TextStyle(color: Colors.grey.shade600),
+            ),
+            const SizedBox(height: 18),
+
+            const Text(
+              'Account Type',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final type in [
+                  'All',
+                  'Customer',
+                  'Contractor',
+                  'Worker',
+                ])
+                  filterChip(type, selectedAccountType, (value) {
+                    setState(() {
+                      selectedAccountType = value;
+                    });
+                  }),
+              ],
+            ),
+
+            const SizedBox(height: 16),
+
+            const Text(
+              'Transaction Type',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final type in [
+                  'All',
+                  'Received',
+                  'Paid',
+                  'Majdoori',
+                ])
+                  filterChip(type, selectedTransactionType, (value) {
+                    setState(() {
+                      selectedTransactionType = value;
+                    });
+                  }),
+              ],
+            ),
+
+            const SizedBox(height: 16),
+
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: chooseDate,
+                    icon: const Icon(Icons.calendar_month),
+                    label: Text(
+                      selectedDate == null
+                          ? 'Filter by Date'
+                          : formatDate(
+                              selectedDate!.toIso8601String(),
+                            ),
+                    ),
+                  ),
+                ),
+                if (selectedDate != null) ...[
+                  const SizedBox(width: 8),
+                  IconButton(
+                    onPressed: () {
+                      setState(() {
+                        selectedDate = null;
+                      });
+                    },
+                    icon: const Icon(Icons.clear),
+                    tooltip: 'Clear Date',
+                  ),
+                ],
+              ],
+            ),
+
+            const SizedBox(height: 20),
+            const Divider(),
+
+            if (isLoading)
+              const Padding(
+                padding: EdgeInsets.all(35),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (errorMessage != null)
+              Center(
+                child: Column(
+                  children: [
+                    const Icon(
+                      Icons.error_outline,
+                      color: Colors.red,
+                      size: 40,
+                    ),
+                    const SizedBox(height: 10),
+                    const Text('Could not load history'),
+                    Text(
+                      errorMessage!,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton(
+                      onPressed: loadHistory,
+                      child: const Text('Try Again'),
+                    ),
+                  ],
+                ),
+              )
+            else if (transactions.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 45),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.receipt_long,
+                      size: 55,
+                      color: Colors.grey.shade400,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'No Transactions Found',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 17,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      'Transactions will appear here.',
+                      style: TextStyle(color: Colors.grey.shade600),
+                    ),
+                  ],
+                ),
+              )
+            else
+              ...transactions.map(buildTransactionCard),
+
+            const SizedBox(height: 20),
+          ],
         ),
       ),
     );
