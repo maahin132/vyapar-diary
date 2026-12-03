@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
-import '../../database/database_helper.dart';
+import '../database/database_helper.dart';
+import 'account_details_screen.dart';
 
 class AccountsScreen extends StatefulWidget {
   const AccountsScreen({super.key});
@@ -17,6 +18,8 @@ class _AccountsScreenState extends State<AccountsScreen> {
   final phoneController = TextEditingController();
 
   String selectedType = 'customer';
+
+  static const Color primaryColor = Color(0xFF176B55);
 
   @override
   void initState() {
@@ -134,7 +137,8 @@ class _AccountsScreenState extends State<AccountsScreen> {
               ),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, false),
+                  onPressed: () =>
+                      Navigator.pop(dialogContext, false),
                   child: const Text('Cancel'),
                 ),
                 FilledButton(
@@ -193,7 +197,19 @@ class _AccountsScreenState extends State<AccountsScreen> {
   }
 
   String formatType(String type) {
+    if (type.isEmpty) return 'Account';
     return type[0].toUpperCase() + type.substring(1);
+  }
+
+  void openAccountDetails(Map<String, dynamic> account) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => AccountDetailsScreen(
+          accountId: account['id'] as int,
+        ),
+      ),
+    );
   }
 
   @override
@@ -215,7 +231,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                       Icon(
                         Icons.people_outline,
                         size: 70,
-                        color: Color(0xFF176B55),
+                        color: primaryColor,
                       ),
                       SizedBox(height: 16),
                       Text(
@@ -243,24 +259,32 @@ class _AccountsScreenState extends State<AccountsScreen> {
                     return Card(
                       margin: const EdgeInsets.only(bottom: 10),
                       child: ListTile(
+                        onTap: () => openAccountDetails(account),
+
                         leading: CircleAvatar(
                           backgroundColor:
-                              const Color(0xFF176B55).withValues(alpha: 0.12),
+                              primaryColor.withValues(alpha: 0.12),
                           child: Icon(
                             getAccountIcon(type),
-                            color: const Color(0xFF176B55),
+                            color: primaryColor,
                           ),
                         ),
+
                         title: Text(
                           account['name'] as String,
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                           ),
                         ),
+
                         subtitle: Text(
                           account['phone']?.toString().isNotEmpty == true
                               ? '${formatType(type)} • ${account['phone']}'
                               : formatType(type),
+                        ),
+
+                        trailing: const Icon(
+                          Icons.chevron_right,
                         ),
                       ),
                     );
@@ -268,7 +292,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                 ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: addAccount,
-        backgroundColor: const Color(0xFF176B55),
+        backgroundColor: primaryColor,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
         label: const Text('Add Account'),

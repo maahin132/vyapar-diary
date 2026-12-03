@@ -64,7 +64,7 @@ class DatabaseHelper {
     ''');
   }
 
-  // Add a new account
+  // Insert account
   Future<int> insertAccount({
     required String name,
     required String type,
@@ -88,5 +88,53 @@ class DatabaseHelper {
       'accounts',
       orderBy: 'id DESC',
     );
+  }
+
+  // Get one account by ID
+  Future<Map<String, dynamic>?> getAccountById(int id) async {
+    final db = await database;
+
+    final result = await db.query(
+      'accounts',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+
+    if (result.isEmpty) return null;
+
+    return result.first;
+  }
+
+  // Get transactions of an account
+  Future<List<Map<String, dynamic>>> getAccountTransactions(
+    int accountId,
+  ) async {
+    final db = await database;
+
+    return await db.query(
+      'transactions',
+      where: 'account_id = ?',
+      whereArgs: [accountId],
+      orderBy: 'date DESC, id DESC',
+    );
+  }
+
+  // Add a transaction
+  Future<int> insertTransaction({
+    required int accountId,
+    required String type,
+    required double amount,
+    String? note,
+  }) async {
+    final db = await database;
+
+    return await db.insert('transactions', {
+      'account_id': accountId,
+      'type': type,
+      'amount': amount,
+      'note': note,
+      'date': DateTime.now().toIso8601String(),
+    });
   }
 }
