@@ -18,12 +18,22 @@ class AccountDetailsScreen extends StatefulWidget {
 class _AccountDetailsScreenState
     extends State<AccountDetailsScreen> {
   Map<String, dynamic>? account;
+  Map<String, double> balance = {
+    'receivable': 0,
+    'payable': 0,
+  };
+
+  Map<String, dynamic>? openingBalance;
   List<Map<String, dynamic>> transactions = [];
 
   bool isLoading = true;
 
   final amountController = TextEditingController();
   final noteController = TextEditingController();
+
+  static const Color green = Color(0xFF176B55);
+
+  bool get isWorker => account?['type'] == 'worker';
 
   @override
   void initState() {
@@ -40,17 +50,39 @@ class _AccountDetailsScreenState
 
   Future<void> loadDetails() async {
     try {
-      final accountData = await DatabaseHelper.instance
-          .getAccountById(widget.accountId);
+      final accountData =
+          await DatabaseHelper.instance.getAccountById(
+        widget.accountId,
+      );
 
-      final transactionData = await DatabaseHelper.instance
-          .getAccountTransactions(widget.accountId);
+      if (accountData == null) {
+        if (!mounted) return;
+        setState(() => isLoading = false);
+        return;
+      }
+
+      final transactionData =
+          await DatabaseHelper.instance.getAccountTransactions(
+        widget.accountId,
+      );
+
+      final balanceData =
+          await DatabaseHelper.instance.getAccountBalance(
+        widget.accountId,
+      );
+
+      final openingData =
+          await DatabaseHelper.instance.getOpeningBalance(
+        widget.accountId,
+      );
 
       if (!mounted) return;
 
       setState(() {
         account = accountData;
         transactions = transactionData;
+        balance = balanceData;
+        openingBalance = openingData;
         isLoading = false;
       });
     } catch (e) {
@@ -67,13 +99,28 @@ class _AccountDetailsScreenState
   double get totalReceived {
     return transactions
         .where((t) => t['type'] == 'received')
-        .fold(0.0, (sum, t) => sum + (t['amount'] as num).toDouble());
+        .fold(
+          0.0,
+          (sum, t) => sum + (t['amount'] as num).toDouble(),
+        );
   }
 
   double get totalPaid {
     return transactions
         .where((t) => t['type'] == 'paid')
-        .fold(0.0, (sum, t) => sum + (t['amount'] as num).toDouble());
+        .fold(
+          0.0,
+          (sum, t) => sum + (t['amount'] as num).toDouble(),
+        );
+  }
+
+  double get totalMajdoori {
+    return transactions
+        .where((t) => t['type'] == 'majdoori')
+        .fold(
+          0.0,
+          (sum, t) => sum + (t['amount'] as num).toDouble(),
+        );
   }
 
   String money(double amount) {
@@ -96,13 +143,17 @@ class _AccountDetailsScreenState
 
     final formKey = GlobalKey<FormState>();
 
+    final title = type == 'majdoori'
+        ? 'Majdoori Jodi'
+        : type == 'received'
+            ? 'Paisa Aaya'
+            : 'Paisa Diya';
+
     final shouldSave = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: Text(
-            type == 'received' ? 'Paisa Aaya' : 'Paisa Diya',
-          ),
+          title: Text(title),
           content: Form(
             key: formKey,
             child: Column(
@@ -110,7 +161,8 @@ class _AccountDetailsScreenState
               children: [
                 TextFormField(
                   controller: amountController,
-                  keyboardType: const TextInputType.numberWithOptions(
+                  keyboardType:
+                      const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
                   decoration: const InputDecoration(
@@ -133,7 +185,8 @@ class _AccountDetailsScreenState
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: noteController,
-                  textCapitalization: TextCapitalization.sentences,
+                  textCapitalization:
+                      TextCapitalization.sentences,
                   decoration: const InputDecoration(
                     labelText: 'Note (Optional)',
                     border: OutlineInputBorder(),
@@ -179,9 +232,7 @@ class _AccountDetailsScreenState
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Transaction saved successfully!'),
-        ),
+        SnackBar(content: Text('$title saved successfully!')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -192,10 +243,97 @@ class _AccountDetailsScreenState
     }
   }
 
+  Future<void> editOpeningBalance() async {
+    amountController.text =
+        openingBalance == null
+            ? ''
+            : (openingBalance!['amount'] as num).toString();
+
+    final formKey = GlobalKey<FormState>();
+
+    final shouldSave = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(
+            isWorker
+                ? 'Opening Dena Baaki'
+                : 'Opening Lena Baaki',
+          ),
+          content: Form(
+            key: formKey,
+            child: TextFormField(
+              controller: amountController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Starting Pending Amount',
+                prefixText: '₹ ',
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) {
+                final amount = double.tryParse(
+                  value?.trim() ?? '',
+                );
+
+                if (amount == null || amount < 0) {
+                  return 'Enter a valid amount';
+                }
+
+                return null;
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (formKey.currentState!.validate()) {
+                  Navigator.pop(dialogContext, true);
+                }
+              },
+              child: const Text('Save Balance'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (shouldSave != true) return;
+
+    try {
+      await DatabaseHelper.instance.saveOpeningBalance(
+        accountId: widget.accountId,
+        amount: double.parse(amountController.text.trim()),
+        balanceType: isWorker ? 'payable' : 'receivable',
+      );
+
+      await loadDetails();
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Opening balance saved successfully!'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save balance: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    const green = Color(0xFF176B55);
-
     if (isLoading) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
@@ -213,6 +351,9 @@ class _AccountDetailsScreenState
     final type = account!['type'] as String;
     final phone = account!['phone']?.toString() ?? '';
 
+    final receivable = balance['receivable'] ?? 0;
+    final payable = balance['payable'] ?? 0;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -225,6 +366,7 @@ class _AccountDetailsScreenState
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            // ACCOUNT INFORMATION
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(20),
@@ -232,9 +374,12 @@ class _AccountDetailsScreenState
                   children: [
                     CircleAvatar(
                       radius: 32,
-                      backgroundColor: green.withValues(alpha: 0.12),
-                      child: const Icon(
-                        Icons.person_outline,
+                      backgroundColor:
+                          green.withValues(alpha: 0.12),
+                      child: Icon(
+                        isWorker
+                            ? Icons.engineering_outlined
+                            : Icons.person_outline,
                         color: green,
                         size: 34,
                       ),
@@ -257,10 +402,12 @@ class _AccountDetailsScreenState
                 ),
               ),
             ),
+
             const SizedBox(height: 18),
 
+            // OUTSTANDING BALANCE
             const Text(
-              'Transaction Summary',
+              'Baaki Hisaab',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
@@ -272,55 +419,145 @@ class _AccountDetailsScreenState
               children: [
                 Expanded(
                   child: _summaryCard(
-                    'Paisa Aaya',
-                    money(totalReceived),
-                    Colors.green,
-                    Icons.arrow_downward,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _summaryCard(
-                    'Paisa Diya',
-                    money(totalPaid),
-                    Colors.red,
-                    Icons.arrow_upward,
+                    isWorker ? 'Dena Baaki' : 'Lena Baaki',
+                    money(isWorker ? payable : receivable),
+                    isWorker ? Colors.blue : Colors.orange,
+                    isWorker
+                        ? Icons.call_made
+                        : Icons.call_received,
                   ),
                 ),
               ],
             ),
+
+            const SizedBox(height: 10),
+
+            OutlinedButton.icon(
+              onPressed: editOpeningBalance,
+              icon: const Icon(Icons.edit_outlined),
+              label: Text(
+                openingBalance == null
+                    ? 'Set Opening Balance'
+                    : 'Edit Opening Balance',
+              ),
+            ),
+
+            const SizedBox(height: 20),
+
+            // TRANSACTION SUMMARY
+            const Text(
+              'Transaction Summary',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            if (isWorker) ...[
+              _summaryCard(
+                'Total Majdoori',
+                money(totalMajdoori),
+                Colors.orange,
+                Icons.work_outline,
+              ),
+              const SizedBox(height: 10),
+              _summaryCard(
+                'Total Payment Given',
+                money(totalPaid),
+                Colors.green,
+                Icons.arrow_upward,
+              ),
+            ] else
+              Row(
+                children: [
+                  Expanded(
+                    child: _summaryCard(
+                      'Paisa Aaya',
+                      money(totalReceived),
+                      Colors.green,
+                      Icons.arrow_downward,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _summaryCard(
+                      'Paisa Diya',
+                      money(totalPaid),
+                      Colors.red,
+                      Icons.arrow_upward,
+                    ),
+                  ),
+                ],
+              ),
 
             const SizedBox(height: 18),
 
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () => addTransaction('received'),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Paisa Aaya'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: green,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
+            // TRANSACTION BUTTONS
+            if (isWorker) ...[
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => addTransaction('majdoori'),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Majdoori Jodi'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: green,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 14,
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => addTransaction('paid'),
-                    icon: const Icon(Icons.remove),
-                    label: const Text('Paisa Diya'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => addTransaction('paid'),
+                  icon: const Icon(Icons.payment),
+                  label: const Text('Paisa Diya'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 14,
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ] else
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => addTransaction('received'),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Paisa Aaya'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: green,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 14,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => addTransaction('paid'),
+                      icon: const Icon(Icons.remove),
+                      label: const Text('Paisa Diya'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 14,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
 
             const SizedBox(height: 24),
 
+            // TRANSACTION HISTORY
             const Text(
               'Transaction History',
               style: TextStyle(
@@ -359,43 +596,69 @@ class _AccountDetailsScreenState
               )
             else
               ...transactions.map((transaction) {
-                final received = transaction['type'] == 'received';
+                final transactionType =
+                    transaction['type'] as String;
+
                 final amount =
                     (transaction['amount'] as num).toDouble();
+
+                final isMajdoori =
+                    transactionType == 'majdoori';
+
+                final isReceived =
+                    transactionType == 'received';
+
+                final title = isMajdoori
+                    ? 'Majdoori Jodi'
+                    : isReceived
+                        ? 'Paisa Aaya'
+                        : 'Paisa Diya';
+
+                final color = isMajdoori
+                    ? Colors.orange
+                    : isReceived
+                        ? Colors.green
+                        : Colors.red;
 
                 return Card(
                   margin: const EdgeInsets.only(bottom: 9),
                   child: ListTile(
                     leading: CircleAvatar(
-                      backgroundColor: received
-                          ? Colors.green.withValues(alpha: 0.12)
-                          : Colors.red.withValues(alpha: 0.12),
+                      backgroundColor:
+                          color.withValues(alpha: 0.12),
                       child: Icon(
-                        received
-                            ? Icons.arrow_downward
-                            : Icons.arrow_upward,
-                        color: received ? Colors.green : Colors.red,
+                        isMajdoori
+                            ? Icons.work_outline
+                            : isReceived
+                                ? Icons.arrow_downward
+                                : Icons.arrow_upward,
+                        color: color,
                       ),
                     ),
                     title: Text(
-                      received ? 'Paisa Aaya' : 'Paisa Diya',
+                      title,
                       style: const TextStyle(
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                     subtitle: Text(
                       [
-                        formatDate(transaction['date'].toString()),
+                        formatDate(
+                          transaction['date'].toString(),
+                        ),
                         if (transaction['note'] != null &&
-                            transaction['note'].toString().isNotEmpty)
+                            transaction['note']
+                                .toString()
+                                .isNotEmpty)
                           transaction['note'].toString(),
                       ].join(' • '),
                     ),
                     trailing: Text(
-                      '${received ? '+' : '-'}${money(amount)}',
+                      '${isMajdoori || !isReceived ? '+' : '-'}'
+                      '${money(amount)}',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        color: received ? Colors.green : Colors.red,
+                        color: color,
                       ),
                     ),
                   ),

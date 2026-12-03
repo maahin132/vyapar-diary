@@ -20,13 +20,18 @@ class DatabaseHelper {
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, fileName);
 
-    return await openDatabase(
+    return openDatabase(
       path,
-      version: 1,
+      version: 2,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
       onCreate: _createDB,
+      onUpgrade: (db, oldVersion, newVersion) async {
+        // Version 1 already contains all required tables.
+        // Version 2 adds balance calculation logic in Dart.
+        // Existing records remain untouched.
+      },
     );
   }
 
@@ -72,7 +77,7 @@ class DatabaseHelper {
   }) async {
     final db = await database;
 
-    return await db.insert('accounts', {
+    return db.insert('accounts', {
       'name': name,
       'type': type,
       'phone': phone,
@@ -84,13 +89,13 @@ class DatabaseHelper {
   Future<List<Map<String, dynamic>>> getAccounts() async {
     final db = await database;
 
-    return await db.query(
+    return db.query(
       'accounts',
       orderBy: 'id DESC',
     );
   }
 
-  // Get one account by ID
+  // Get one account
   Future<Map<String, dynamic>?> getAccountById(int id) async {
     final db = await database;
 
@@ -101,18 +106,16 @@ class DatabaseHelper {
       limit: 1,
     );
 
-    if (result.isEmpty) return null;
-
-    return result.first;
+    return result.isEmpty ? null : result.first;
   }
 
-  // Get transactions of an account
+  // Get account transactions
   Future<List<Map<String, dynamic>>> getAccountTransactions(
     int accountId,
   ) async {
     final db = await database;
 
-    return await db.query(
+    return db.query(
       'transactions',
       where: 'account_id = ?',
       whereArgs: [accountId],
@@ -120,21 +123,171 @@ class DatabaseHelper {
     );
   }
 
-  // Add a transaction
+  // Insert transaction
   Future<int> insertTransaction({
     required int accountId,
     required String type,
     required double amount,
     String? note,
   }) async {
+    if (amount <= 0) {
+      throw ArgumentError('Amount must be greater than zero');
+    }
+
     final db = await database;
 
-    return await db.insert('transactions', {
+    return db.insert('transactions', {
       'account_id': accountId,
       'type': type,
       'amount': amount,
       'note': note,
       'date': DateTime.now().toIso8601String(),
     });
+  }
+
+  // Get opening balance
+  Future<Map<String, dynamic>?> getOpeningBalance(
+    int accountId,
+  ) async {
+    final db = await database;
+
+    final result = await db.query(
+      'opening_balances',
+      where: 'account_id = ?',
+      whereArgs: [accountId],
+      limit: 1,
+    );
+
+    return result.isEmpty ? null : result.first;
+  }
+
+  // Add or update opening balance
+  // balanceType: receivable or payable
+  Future<void> saveOpeningBalance({
+    required int accountId,
+    required double amount,
+    required String balanceType,
+  }) async {
+    if (amount < 0) {
+      throw ArgumentError('Opening balance cannot be negative');
+    }
+
+    if (!['receivable', 'payable'].contains(balanceType)) {
+      throw ArgumentError('Invalid balance type');
+    }
+
+    final db = await database;
+
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'opening_balances',
+        where: 'account_id = ?',
+        whereArgs: [accountId],
+        limit: 1,
+      );
+
+      if (existing.isEmpty) {
+        await txn.insert('opening_balances', {
+          'account_id': accountId,
+          'amount': amount,
+          'balance_type': balanceType,
+        });
+      } else {
+        await txn.update(
+          'opening_balances',
+          {
+            'amount': amount,
+            'balance_type': balanceType,
+          },
+          where: 'id = ?',
+          whereArgs: [existing.first['id']],
+        );
+      }
+    });
+  }
+
+  // Calculate balance for one account
+  Future<Map<String, double>> getAccountBalance(
+    int accountId,
+  ) async {
+    final account = await getAccountById(accountId);
+
+    if (account == null) {
+      throw ArgumentError('Account not found');
+    }
+
+    final type = account['type'] as String;
+    final opening = await getOpeningBalance(accountId);
+    final transactions = await getAccountTransactions(accountId);
+
+    double receivable = 0;
+    double payable = 0;
+
+    if (opening != null) {
+      final amount = (opening['amount'] as num).toDouble();
+
+      if (opening['balance_type'] == 'receivable') {
+        receivable = amount;
+      } else {
+        payable = amount;
+      }
+    }
+
+    for (final transaction in transactions) {
+      final amount = (transaction['amount'] as num).toDouble();
+      final transactionType = transaction['type'] as String;
+
+      if (type == 'worker') {
+        if (transactionType == 'majdoori') {
+          payable += amount;
+        } else if (transactionType == 'paid') {
+          payable -= amount;
+        }
+      } else {
+        if (transactionType == 'received') {
+          receivable -= amount;
+        } else if (transactionType == 'paid') {
+          receivable += amount;
+        }
+      }
+    }
+
+    // Prevent negative balances from appearing in the wrong category.
+    if (receivable < 0) {
+      payable += receivable.abs();
+      receivable = 0;
+    }
+
+    if (payable < 0) {
+      receivable += payable.abs();
+      payable = 0;
+    }
+
+    return {
+      'receivable': receivable,
+      'payable': payable,
+    };
+  }
+
+  // Calculate total balances for dashboard
+  Future<Map<String, double>> getOverallBalances() async {
+    final accounts = await getAccounts();
+
+    double totalReceivable = 0;
+    double totalPayable = 0;
+
+    for (final account in accounts) {
+      final balance = await getAccountBalance(
+        account['id'] as int,
+      );
+
+      totalReceivable += balance['receivable']!;
+      totalPayable += balance['payable']!;
+    }
+
+    return {
+      'receivable': totalReceivable,
+      'payable': totalPayable,
+    };
   }
 }
